@@ -7,7 +7,6 @@ All data stays on your device in a local SQLite database. There is no backend, n
 ## How It Works
 
 ```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'darkMode': true, 'background': '#090A0F', 'primaryColor': '#6366F1', 'primaryTextColor': '#F3F5F8', 'lineColor': '#9BA3B4' }}}%%
 flowchart LR
     A["UPI Payment / Bank SMS"] --> B["Android Notification Listener"]
     B --> C["Heads-up Prompt"]
