@@ -6,21 +6,7 @@ All data stays on your device in a local SQLite database. There is no backend, n
 
 ## How It Works
 
-```mermaid
-flowchart LR
-    A["UPI Payment / Bank SMS"] --> B["Android Notification Listener"]
-    B --> C["Heads-up Prompt"]
-    C --> D["Quick Categorize Modal"]
-    D --> E["Local SQLite (Drift)"]
-    E --> F["Home & Daily Budget"]
-
-    style A fill:#1E2240,stroke:#6366F1,color:#F3F5F8
-    style B fill:#161820,stroke:#3B82F6,color:#F3F5F8
-    style C fill:#161820,stroke:#FBBF24,color:#F3F5F8
-    style D fill:#161820,stroke:#14B8A6,color:#F3F5F8
-    style E fill:#161820,stroke:#22C55E,color:#F3F5F8
-    style F fill:#1E2240,stroke:#6366F1,color:#F3F5F8
-```
+![Pouch Architecture](assets/architecture_flow.jpg)
 
 ## Features
 
