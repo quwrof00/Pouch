@@ -1,4 +1,4 @@
-/// Consistent spacing and corner radius constants.
+/// 8-Point Spatial Grid & Concentric Border Radius constants.
 class AppSpacing {
   AppSpacing._();
 
@@ -8,8 +8,8 @@ class AppSpacing {
   static const double lg = 24.0;
   static const double xl = 32.0;
 
-  static const double radiusSm = 8.0;
-  static const double radiusMd = 12.0;
-  static const double radiusLg = 16.0;
-  static const double radiusXl = 20.0;
+  static const double radiusSm = 10.0; // buttons, inputs, chips
+  static const double radiusMd = 14.0; // nested panels, dropdowns
+  static const double radiusLg = 20.0; // outer cards
+  static const double radiusXl = 24.0; // bottom sheets, dialogs
 }

@@ -12,13 +12,19 @@ import 'package:expensesapp/features/transactions/domain/transaction_model.dart'
 class TransactionTile extends StatelessWidget {
   final TransactionRecord transaction;
   final ExpenseCategory? category;
+  final int? dailyLimitPaise;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final VoidCallback? onDelete;
 
   const TransactionTile({
     super.key,
     required this.transaction,
     this.category,
+    this.dailyLimitPaise,
     this.onTap,
+    this.onLongPress,
+    this.onDelete,
   });
 
   @override
@@ -26,9 +32,9 @@ class TransactionTile extends StatelessWidget {
     final theme = Theme.of(context);
     final isExpense = transaction.direction == TransactionDirection.debit;
     final needsAttention = transaction.needsCategorization;
-    final catColor = category != null
-        ? Color(category!.colorValue)
-        : AppColors.warning;
+    final catColor = needsAttention
+        ? AppColors.warning
+        : context.appColors.primary;
 
     final displayPaise = transaction.effectivePersonalPaise;
     final amountPrefix = isExpense ? '-' : '+';
@@ -36,10 +42,29 @@ class TransactionTile extends StatelessWidget {
         ? theme.colorScheme.onSurface
         : AppColors.income;
 
-    return InkWell(
+    final isPendingReimbursement =
+        transaction.isShared && transaction.pendingReimbursementPaise > 0;
+    final exceedsDailyLimit = isExpense &&
+        dailyLimitPaise != null &&
+        dailyLimitPaise! > 0 &&
+        displayPaise > dailyLimitPaise!;
+
+    Color? rowTint;
+    if (isPendingReimbursement) {
+      rowTint = AppColors.warning.withValues(alpha: 0.22);
+    } else if (exceedsDailyLimit) {
+      rowTint = AppColors.expense.withValues(alpha: 0.22);
+    }
+
+    final tile = InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-      child: Padding(
+      child: Container(
+        decoration: BoxDecoration(
+          color: rowTint,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        ),
         padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.md,
           vertical: AppSpacing.sm + 4,
@@ -50,14 +75,16 @@ class TransactionTile extends StatelessWidget {
               width: 42,
               height: 42,
               decoration: BoxDecoration(
-                color: catColor.withValues(alpha: 0.14),
+                color: catColor.withValues(alpha: 0.22),
                 borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
               ),
               child: Icon(
                 needsAttention
                     ? Icons.help_outline_rounded
                     : categoryIconFromName(category?.iconName ?? 'category'),
-                color: catColor,
+                color: needsAttention
+                    ? AppColors.warning
+                    : theme.colorScheme.onSurface,
                 size: 20,
               ),
             ),
@@ -82,42 +109,25 @@ class TransactionTile extends StatelessWidget {
                         const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
+                            horizontal: 7,
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(6),
+                            color: context.appColors.surfaceElevated,
+                            borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                            border: Border.all(
+                              color: context.appColors.primary.withValues(alpha: 0.4),
+                              width: 1,
+                            ),
                           ),
                           child: Text(
                             'Shared',
                             style: AppTypography.labelSmall.copyWith(
-                              color: AppColors.primary,
+                              color: theme.colorScheme.onSurface,
                               fontSize: 10,
                             ),
                           ),
                         ),
-                        if (transaction.pendingReimbursementPaise > 0) ...[
-                          const SizedBox(width: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.warning.withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '!',
-                              style: AppTypography.labelSmall.copyWith(
-                                color: AppColors.warning,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ],
                   ),
@@ -153,6 +163,27 @@ class TransactionTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+
+    if (onDelete == null) return tile;
+
+    return Dismissible(
+      key: ValueKey('tx_${transaction.id}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: AppSpacing.lg),
+        decoration: BoxDecoration(
+          color: AppColors.expense.withValues(alpha: 0.2),
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        ),
+        child: const Icon(
+          Icons.delete_outline_rounded,
+          color: AppColors.expense,
+        ),
+      ),
+      onDismissed: (_) => onDelete!(),
+      child: tile,
     );
   }
 }

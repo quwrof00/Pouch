@@ -10,6 +10,8 @@ import 'package:expensesapp/core/utils/date_formatter.dart';
 import 'package:expensesapp/features/transactions/application/spending_analytics.dart';
 import 'package:expensesapp/features/transactions/application/transaction_providers.dart';
 import 'package:expensesapp/features/transactions/domain/category_model.dart';
+import 'package:expensesapp/features/transactions/domain/transaction_enums.dart';
+import 'package:expensesapp/features/transactions/domain/transaction_model.dart';
 
 class InsightsScreen extends ConsumerWidget {
   const InsightsScreen({super.key});
@@ -125,6 +127,8 @@ class InsightsScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: AppSpacing.md),
+              _MonthlyComparisonCard(transactions: transactions),
               const SizedBox(height: AppSpacing.lg),
               Text(
                 'Last 7 days',
@@ -214,6 +218,139 @@ class InsightsScreen extends ConsumerWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _MonthlyComparisonCard extends StatefulWidget {
+  final List<TransactionRecord> transactions;
+
+  const _MonthlyComparisonCard({required this.transactions});
+
+  @override
+  State<_MonthlyComparisonCard> createState() => _MonthlyComparisonCardState();
+}
+
+class _MonthlyComparisonCardState extends State<_MonthlyComparisonCard> {
+  late DateTime _monthA;
+  late DateTime _monthB;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _monthA = DateTime(now.year, now.month, 1);
+    _monthB = DateTime(now.year, now.month - 1, 1);
+  }
+
+  List<DateTime> _availableMonths() {
+    final now = DateTime.now();
+    final months = <DateTime>{
+      for (int i = 0; i < 12; i++) DateTime(now.year, now.month - i, 1),
+      for (final tx in widget.transactions)
+        DateTime(tx.timestamp.year, tx.timestamp.month, 1),
+    }.toList()
+      ..sort((a, b) => b.compareTo(a));
+    return months;
+  }
+
+  int _spendingForMonth(DateTime month) {
+    return widget.transactions
+        .where((t) =>
+            t.direction == TransactionDirection.debit &&
+            t.status != TransactionStatus.ignored &&
+            t.timestamp.year == month.year &&
+            t.timestamp.month == month.month)
+        .fold<int>(0, (sum, t) => sum + t.effectivePersonalPaise);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final months = _availableMonths();
+    final monthFormat = DateFormat('MMM yyyy');
+
+    final spendA = _spendingForMonth(_monthA);
+    final spendB = _spendingForMonth(_monthB);
+    final diffPaise = spendA - spendB;
+    final pct = spendB > 0 ? ((spendA - spendB) / spendB) * 100.0 : null;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Monthly comparison', style: theme.textTheme.titleMedium),
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DropdownButton<DateTime>(
+                        value: months.contains(_monthA) ? _monthA : months.first,
+                        isExpanded: true,
+                        underline: const SizedBox.shrink(),
+                        items: months
+                            .map((m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(monthFormat.format(m)),
+                                ))
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) setState(() => _monthA = val);
+                        },
+                      ),
+                      Text(
+                        CurrencyFormatter.formatPaise(spendA),
+                        style: theme.textTheme.headlineMedium,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DropdownButton<DateTime>(
+                        value: months.contains(_monthB) ? _monthB : months.first,
+                        isExpanded: true,
+                        underline: const SizedBox.shrink(),
+                        items: months
+                            .map((m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(monthFormat.format(m)),
+                                ))
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) setState(() => _monthB = val);
+                        },
+                      ),
+                      Text(
+                        CurrencyFormatter.formatPaise(spendB),
+                        style: theme.textTheme.headlineMedium,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              '${diffPaise >= 0 ? '+' : '-'}${CurrencyFormatter.formatPaise(diffPaise.abs())}'
+              '${pct != null ? ' (${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}%)' : ''}'
+              ' vs ${monthFormat.format(_monthB)}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: diffPaise > 0 ? AppColors.expense : AppColors.income,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -309,7 +446,7 @@ class _WeeklyBarChart extends StatelessWidget {
               barRods: [
                 BarChartRodData(
                   toY: dailyData[i].totalPaise / 100.0,
-                  color: AppColors.primary,
+                  color: context.appColors.primary,
                   width: 18,
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(6),

@@ -10,6 +10,9 @@ void main() {
         overrides: [
           transactionsStreamProvider.overrideWith((ref) => Stream.value([])),
           categoriesStreamProvider.overrideWith((ref) => Stream.value([])),
+          onboardingCompletedStreamProvider
+              .overrideWith((ref) => Stream.value(true)),
+          userNameStreamProvider.overrideWith((ref) => Stream.value(null)),
         ],
         child: const ExpensesApp(),
       ),

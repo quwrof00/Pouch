@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:expensesapp/app/theme/app_colors.dart';
@@ -11,6 +12,44 @@ import 'package:expensesapp/features/transactions/domain/notification_detection_
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
+
+  Future<void> _editName(
+    BuildContext context,
+    WidgetRef ref,
+    String? currentName,
+  ) async {
+    final controller = TextEditingController(text: currentName ?? '');
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Your Name'),
+        content: TextField(
+          controller: controller,
+          textCapitalization: TextCapitalization.words,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Display name',
+            hintText: 'e.g. Shourya',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      await ref
+          .read(transactionRepositoryProvider)
+          .setUserName(controller.text);
+    }
+  }
 
   Future<void> _exportCsv(BuildContext context, WidgetRef ref) async {
     final transactions = ref.read(transactionsStreamProvider).value ?? [];
@@ -86,12 +125,27 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeModeProvider);
+    final themePreset = ref.watch(themePresetProvider);
+    final userName = ref.watch(userNameStreamProvider).value;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         padding: const EdgeInsets.all(AppSpacing.md),
         children: [
+          _SectionHeader(title: 'Profile'),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.person_outline_rounded),
+              title: const Text('Display name'),
+              subtitle: Text(
+                userName != null && userName.isNotEmpty ? userName : 'Not set',
+              ),
+              trailing: const Icon(Icons.edit_outlined, size: 20),
+              onTap: () => _editName(context, ref, userName),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
           _SectionHeader(title: 'Appearance'),
           Card(
             child: Padding(
@@ -126,6 +180,42 @@ class SettingsScreen extends ConsumerWidget {
                       },
                     ),
                   ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text('Color theme', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: AppSpacing.sm),
+                  for (final row in [
+                    [AppThemePreset.obsidianIndigo, AppThemePreset.nordicCobalt],
+                    [AppThemePreset.midnightTeal, AppThemePreset.warmCharcoal],
+                  ]) ...[
+                    Row(
+                      children: [
+                        for (int i = 0; i < row.length; i++) ...[
+                          Expanded(
+                            child: ChoiceChip(
+                              label: SizedBox(
+                                width: double.infinity,
+                                child: Text(row[i].label),
+                              ),
+                              avatar: CircleAvatar(
+                                backgroundColor:
+                                    ThemePalette.forPreset(row[i]).primary,
+                                radius: 7,
+                              ),
+                              selected: themePreset == row[i],
+                              onSelected: (_) {
+                                ref
+                                    .read(themePresetProvider.notifier)
+                                    .setPreset(row[i]);
+                              },
+                            ),
+                          ),
+                          if (i == 0) const SizedBox(width: AppSpacing.sm),
+                        ],
+                      ],
+                    ),
+                    if (row.first == AppThemePreset.obsidianIndigo)
+                      const SizedBox(height: AppSpacing.sm),
+                  ],
                 ],
               ),
             ),
@@ -177,7 +267,47 @@ class SettingsScreen extends ConsumerWidget {
                 const ListTile(
                   leading: Icon(Icons.apps_rounded),
                   title: Text('Supported payment apps'),
-                  subtitle: Text('Google Pay (active)'),
+                  subtitle: Text('Google Pay & Bank SMS (active)'),
+                ),
+                const Divider(height: 1),
+                Consumer(
+                  builder: (context, ref, _) {
+                    final reminder = ref.watch(dailyReminderProvider);
+                    return ListTile(
+                      leading: const Icon(Icons.alarm_rounded),
+                      title: const Text('Daily check-in reminder'),
+                      subtitle: Text(
+                        reminder.enabled
+                            ? 'Every day at ${reminder.time.format(context)}'
+                            : 'Disabled',
+                      ),
+                      trailing: Switch(
+                        value: reminder.enabled,
+                        onChanged: (val) => ref
+                            .read(dailyReminderProvider.notifier)
+                            .update(enabled: val),
+                      ),
+                      onTap: () async {
+                        final picked = await showTimePicker(
+                          context: context,
+                          initialTime: reminder.time,
+                        );
+                        if (picked != null) {
+                          await ref
+                              .read(dailyReminderProvider.notifier)
+                              .update(enabled: true, time: picked);
+                        }
+                      },
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+                const ListTile(
+                  leading: Icon(Icons.battery_saver_outlined),
+                  title: Text('Background reliability'),
+                  subtitle: Text(
+                    'Set App info → Battery usage to "Allow background activity" / "Don\'t optimize"',
+                  ),
                 ),
               ],
             ),
@@ -192,6 +322,13 @@ class SettingsScreen extends ConsumerWidget {
                   title: const Text('Export to CSV'),
                   subtitle: const Text('Save local transactions as CSV'),
                   onTap: () => _exportCsv(context, ref),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.restart_alt_rounded),
+                  title: const Text('Replay onboarding'),
+                  subtitle: const Text('Preview the welcome & setup flow'),
+                  onTap: () => context.go('/onboarding'),
                 ),
                 const Divider(height: 1),
                 const ListTile(

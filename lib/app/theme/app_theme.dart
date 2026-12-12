@@ -6,16 +6,25 @@ import 'package:expensesapp/core/constants/app_spacing.dart';
 class AppTheme {
   AppTheme._();
 
-  static ThemeData get darkTheme => _buildTheme(Brightness.dark);
-  static ThemeData get lightTheme => _buildTheme(Brightness.light);
+  static ThemeData darkTheme([
+    AppThemePreset preset = AppThemePreset.obsidianIndigo,
+  ]) =>
+      _buildTheme(Brightness.dark, preset);
 
-  static ThemeData _buildTheme(Brightness brightness) {
+  static ThemeData lightTheme([
+    AppThemePreset preset = AppThemePreset.obsidianIndigo,
+  ]) =>
+      _buildTheme(Brightness.light, preset);
+
+  static ThemeData _buildTheme(Brightness brightness, AppThemePreset preset) {
     final isDark = brightness == Brightness.dark;
-    final bg = isDark ? AppColors.darkBackground : AppColors.lightBackground;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final palette = ThemePalette.forPreset(preset);
+    final bg = isDark ? palette.background : AppColors.lightBackground;
+    final surface = isDark ? palette.surface : AppColors.lightSurface;
     final elevated =
-        isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+        isDark ? palette.surfaceElevated : AppColors.lightSurfaceElevated;
+    final border = isDark ? palette.border : AppColors.lightBorder;
+    final primary = palette.primary;
     final textPrimary =
         isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textSecondary =
@@ -23,9 +32,9 @@ class AppTheme {
 
     final colorScheme = ColorScheme(
       brightness: brightness,
-      primary: AppColors.primary,
+      primary: primary,
       onPrimary: Colors.white,
-      secondary: AppColors.primary,
+      secondary: primary,
       onSecondary: Colors.white,
       error: AppColors.expense,
       onError: Colors.white,
@@ -40,13 +49,54 @@ class AppTheme {
       brightness: brightness,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: bg,
+      extensions: [
+        isDark
+            ? AppSemanticColors.dark.copyWith(
+                primary: primary,
+                surfaceElevated: elevated,
+                border: border,
+              )
+            : AppSemanticColors.light.copyWith(primary: primary),
+      ],
       cardTheme: CardThemeData(
         color: surface,
-        elevation: 0,
+        elevation: isDark ? 3 : 1.5,
+        shadowColor: Colors.black.withValues(alpha: isDark ? 0.45 : 0.08),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-          side: BorderSide(color: border, width: 1),
+          side: BorderSide(color: border.withValues(alpha: 0.6), width: 1),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: surface,
+        elevation: 6,
+        shadowColor: Colors.black.withValues(alpha: 0.5),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSpacing.radiusXl),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          ),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: elevated,
+        contentTextStyle: AppTypography.bodyMedium.copyWith(color: textPrimary),
+        actionTextColor: primary,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
         ),
       ),
       appBarTheme: AppBarTheme(
@@ -59,19 +109,19 @@ class AppTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: surface,
-        indicatorColor: AppColors.primary.withValues(alpha: 0.16),
+        indicatorColor: primary.withValues(alpha: 0.16),
         elevation: 0,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return AppTypography.labelSmall.copyWith(
-            color: selected ? AppColors.primary : textSecondary,
+            color: selected ? primary : textSecondary,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? AppColors.primary : textSecondary,
+            color: selected ? primary : textSecondary,
             size: 22,
           );
         }),

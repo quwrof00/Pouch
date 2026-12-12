@@ -22,10 +22,138 @@ class HomeScreen extends ConsumerWidget {
     return 'Good evening';
   }
 
+  Future<void> _showBudgetDialog(
+    BuildContext context,
+    WidgetRef ref,
+    int? currentPaise,
+  ) async {
+    final controller = TextEditingController(
+      text: currentPaise != null ? (currentPaise / 100).toStringAsFixed(0) : '',
+    );
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Monthly Budget'),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Budget amount (₹)',
+            prefixText: '₹ ',
+            hintText: 'e.g. 15000',
+          ),
+        ),
+        actions: [
+          if (currentPaise != null)
+            TextButton(
+              onPressed: () {
+                controller.clear();
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('Remove'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      final paise = CurrencyFormatter.parseRupeesToPaise(controller.text);
+      await ref.read(transactionRepositoryProvider).setMonthlyBudgetPaise(paise);
+    }
+  }
+
+  Future<void> _deleteWithUndo(
+    BuildContext context,
+    WidgetRef ref,
+    dynamic tx,
+  ) async {
+    final repo = ref.read(transactionRepositoryProvider);
+    await repo.deleteTransaction(tx.id);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Deleted ${tx.merchant}'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => repo.upsertTransaction(tx),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showQuickActions(
+    BuildContext context,
+    WidgetRef ref,
+    dynamic tx,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Edit transaction'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                TransactionFormSheet.show(context, existing: tx);
+              },
+            ),
+            if (tx.isShared && tx.pendingReimbursementPaise > 0)
+              ListTile(
+                leading: const Icon(
+                  Icons.check_circle_outline_rounded,
+                  color: AppColors.income,
+                ),
+                title: const Text('Mark as reimbursed'),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await ref.read(transactionRepositoryProvider).upsertTransaction(
+                        tx.copyWith(
+                          pendingReimbursementPaise: 0,
+                          updatedAt: DateTime.now(),
+                        ),
+                      );
+                },
+              ),
+            ListTile(
+              leading: const Icon(
+                Icons.delete_outline_rounded,
+                color: AppColors.expense,
+              ),
+              title: const Text(
+                'Delete',
+                style: TextStyle(color: AppColors.expense),
+              ),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                await ref
+                    .read(transactionRepositoryProvider)
+                    .deleteTransaction(tx.id);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final transactionsAsync = ref.watch(transactionsStreamProvider);
     final categoriesAsync = ref.watch(categoriesStreamProvider);
+    final userName = ref.watch(userNameStreamProvider).value;
     final now = DateTime.now();
 
     ref.listen<String?>(pendingOpenReferenceIdProvider, (prev, next) {
@@ -47,7 +175,12 @@ class HomeScreen extends ConsumerWidget {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(_greeting(), style: Theme.of(context).textTheme.headlineMedium),
+            Text(
+              userName != null && userName.isNotEmpty
+                  ? '${_greeting()}, $userName'
+                  : _greeting(),
+              style: Theme.of(context).textTheme.headlineMedium,
+            ),
             Text(
               DateFormatter.monthYear(now),
               style: Theme.of(context).textTheme.bodyMedium,
@@ -99,17 +232,26 @@ class HomeScreen extends ConsumerWidget {
                 96,
               ),
               children: [
-                _MonthlySpendingCard(summary: summary),
+                _MonthlySpendingCard(
+                  summary: summary,
+                  budgetPaise: ref.watch(monthlyBudgetStreamProvider).value,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                _BudgetAllowanceCard(
+                  spentPaise: summary.totalPersonalSpendingPaise,
+                  budgetPaise: ref.watch(monthlyBudgetStreamProvider).value,
+                  onEditBudget: () => _showBudgetDialog(
+                    context,
+                    ref,
+                    ref.read(monthlyBudgetStreamProvider).value,
+                  ),
+                ),
                 if (uncategorizedCount > 0) ...[
                   const SizedBox(height: AppSpacing.md),
                   _UncategorizedBanner(
                     count: uncategorizedCount,
                     onTap: () => context.go('/activity'),
                   ),
-                ],
-                if (summary.topCategory != null) ...[
-                  const SizedBox(height: AppSpacing.md),
-                  _CategoryBreakdownCard(summary: summary),
                 ],
                 const SizedBox(height: AppSpacing.lg),
                 Row(
@@ -133,12 +275,33 @@ class HomeScreen extends ConsumerWidget {
                         TransactionTile(
                           transaction: recent[i],
                           category: categoryMap[recent[i].categoryId],
+                          dailyLimitPaise: () {
+                            final b = ref.watch(monthlyBudgetStreamProvider).value;
+                            if (b == null || b <= 0) return null;
+                            final days = DateTime(now.year, now.month + 1, 0).day;
+                            return (b / days).round();
+                          }(),
                           onTap: () => TransactionFormSheet.show(
                             context,
                             existing: recent[i],
                           ),
+                          onLongPress: () => _showQuickActions(
+                            context,
+                            ref,
+                            recent[i],
+                          ),
+                          onDelete: () => _deleteWithUndo(
+                            context,
+                            ref,
+                            recent[i],
+                          ),
                         ),
-                        if (i < recent.length - 1) const Divider(height: 1),
+                        if (i < recent.length - 1)
+                          Divider(
+                            height: 1,
+                            thickness: 1,
+                            color: context.appColors.border,
+                          ),
                       ],
                     ],
                   ),
@@ -154,49 +317,79 @@ class HomeScreen extends ConsumerWidget {
 
 class _MonthlySpendingCard extends StatelessWidget {
   final MonthlySummary summary;
+  final int? budgetPaise;
 
-  const _MonthlySpendingCard({required this.summary});
+  const _MonthlySpendingCard({required this.summary, this.budgetPaise});
+
+  Color _dailyPillColor(Color fallback) {
+    if (budgetPaise == null || budgetPaise! <= 0) return fallback;
+    final now = DateTime.now();
+    final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
+    final initialDailyPaise = (budgetPaise! / daysInMonth).round();
+    if (summary.averageDailyPaise < initialDailyPaise) return AppColors.income;
+    if (summary.averageDailyPaise > initialDailyPaise) return AppColors.expense;
+    return AppColors.warning;
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pct = summary.percentChangeFromPrevious;
 
-    return Card(
+    return Container(
+      decoration: BoxDecoration(
+        color: context.appColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        border: Border.all(
+          color: context.appColors.border,
+          width: 1,
+        ),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(
-              'Personal spending this month',
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              CurrencyFormatter.formatPaise(summary.totalPersonalSpendingPaise),
-              style: theme.textTheme.displayLarge,
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Row(
-              children: [
-                if (pct != null) ...[
-                  _StatPill(
-                    label:
-                        '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}% vs last mo',
-                    color: pct > 0 ? AppColors.expense : AppColors.income,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Personal spending this month',
+                    style: theme.textTheme.bodyMedium,
                   ),
-                  const SizedBox(width: AppSpacing.sm),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    CurrencyFormatter.formatPaise(
+                      summary.totalPersonalSpendingPaise,
+                    ),
+                    style: theme.textTheme.displayLarge,
+                  ),
+                  if (pct != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _StatPill(
+                      label:
+                          '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}% vs last mo',
+                      color: pct > 0 ? AppColors.expense : AppColors.income,
+                    ),
+                  ],
                 ],
+              ),
+            ),
+            const SizedBox(width: AppSpacing.md),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 _StatPill(
                   label: '${summary.transactionCount} txns',
                   color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
                 ),
-                const SizedBox(width: AppSpacing.sm),
+                const SizedBox(height: AppSpacing.sm),
                 _StatPill(
                   label:
                       '${CurrencyFormatter.formatPaise(summary.averageDailyPaise)}/day',
-                  color: AppColors.primary,
+                  color: _dailyPillColor(theme.colorScheme.onSurface),
                 ),
               ],
             ),
@@ -215,11 +408,16 @@ class _StatPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final appColors = context.appColors;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: appColors.surfaceElevated,
         borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+        border: Border.all(
+          color: color.withValues(alpha: 0.35),
+          width: 1,
+        ),
       ),
       child: Text(
         label,
@@ -282,61 +480,114 @@ class _UncategorizedBanner extends StatelessWidget {
   }
 }
 
-class _CategoryBreakdownCard extends StatelessWidget {
-  final MonthlySummary summary;
+class _BudgetAllowanceCard extends StatelessWidget {
+  final int spentPaise;
+  final int? budgetPaise;
+  final VoidCallback onEditBudget;
 
-  const _CategoryBreakdownCard({required this.summary});
+  const _BudgetAllowanceCard({
+    required this.spentPaise,
+    required this.budgetPaise,
+    required this.onEditBudget,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final top = summary.topCategory!;
     final theme = Theme.of(context);
+    if (budgetPaise == null || budgetPaise! <= 0) {
+      return Card(
+        child: ListTile(
+          leading: Icon(Icons.savings_outlined, color: context.appColors.primary),
+          title: const Text('Set a monthly budget'),
+          subtitle: const Text('See how much you can spend each day'),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: onEditBudget,
+        ),
+      );
+    }
+
+    final now = DateTime.now();
+    final lastDayOfMonth = DateTime(now.year, now.month + 1, 0).day;
+    final daysRemaining = (lastDayOfMonth - now.day + 1).clamp(1, 31);
+    final remainingPaise = budgetPaise! - spentPaise;
+    final isOverBudget = remainingPaise < 0;
+    final dailyAllowancePaise =
+        isOverBudget ? 0 : (remainingPaise / daysRemaining).round();
+    final initialDailyPaise = (budgetPaise! / lastDayOfMonth).round();
+    final Color amountColor;
+    if (isOverBudget || dailyAllowancePaise < initialDailyPaise) {
+      amountColor = AppColors.expense;
+    } else if (dailyAllowancePaise > initialDailyPaise) {
+      amountColor = AppColors.income;
+    } else {
+      amountColor = AppColors.warning;
+    }
+    final progress = (spentPaise / budgetPaise!).clamp(0.0, 1.0);
 
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('Top category', style: theme.textTheme.bodyMedium),
-                Text(
-                  '${top.percentage.toStringAsFixed(0)}% of spend',
-                  style: theme.textTheme.labelSmall,
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(top.category.name, style: theme.textTheme.titleMedium),
-                Text(
-                  CurrencyFormatter.formatPaise(top.totalPaise),
-                  style: AppTypography.amount,
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: SizedBox(
-                height: 8,
-                child: Row(
-                  children: summary.categoryBreakdown.map((item) {
-                    return Expanded(
-                      flex: (item.percentage * 10).round().clamp(1, 1000),
-                      child: Container(
-                        color: Color(item.category.colorValue),
+      child: InkWell(
+        onTap: onEditBudget,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Monthly budget', style: theme.textTheme.bodyMedium),
+                  Text(
+                    '${CurrencyFormatter.formatPaise(spentPaise)} / ${CurrencyFormatter.formatPaise(budgetPaise!)}',
+                    style: theme.textTheme.labelSmall,
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text.rich(
+                isOverBudget
+                    ? TextSpan(
+                        style: theme.textTheme.titleMedium,
+                        children: [
+                          const TextSpan(text: 'Over budget by '),
+                          TextSpan(
+                            text: CurrencyFormatter.formatPaise(-remainingPaise),
+                            style: TextStyle(color: amountColor),
+                          ),
+                        ],
+                      )
+                    : TextSpan(
+                        style: theme.textTheme.titleMedium,
+                        children: [
+                          const TextSpan(text: 'You can spend '),
+                          TextSpan(
+                            text: CurrencyFormatter.formatPaise(dailyAllowancePaise),
+                            style: TextStyle(color: amountColor),
+                          ),
+                          const TextSpan(text: '/day'),
+                        ],
                       ),
-                    );
-                  }).toList(),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                isOverBudget
+                    ? '$daysRemaining ${daysRemaining == 1 ? 'day' : 'days'} left this month'
+                    : '${CurrencyFormatter.formatPaise(remainingPaise)} left for $daysRemaining ${daysRemaining == 1 ? 'day' : 'days'}',
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 6,
+                  backgroundColor:
+                      theme.colorScheme.onSurface.withValues(alpha: 0.08),
+                  color: isOverBudget ? AppColors.expense : context.appColors.primary,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

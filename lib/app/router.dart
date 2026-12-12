@@ -3,15 +3,28 @@ import 'package:go_router/go_router.dart';
 import 'package:expensesapp/features/activity/presentation/activity_screen.dart';
 import 'package:expensesapp/features/home/presentation/home_screen.dart';
 import 'package:expensesapp/features/insights/presentation/insights_screen.dart';
+import 'package:expensesapp/features/onboarding/presentation/onboarding_screen.dart';
 import 'package:expensesapp/features/settings/presentation/settings_screen.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
-final appRouter = GoRouter(
-  navigatorKey: _rootNavigatorKey,
-  initialLocation: '/home',
-  routes: [
-    StatefulShellRoute.indexedStack(
+GoRouter createAppRouter({required bool onboardingCompleted}) {
+  return GoRouter(
+    navigatorKey: _rootNavigatorKey,
+    initialLocation: onboardingCompleted ? '/home' : '/onboarding',
+    routes: [
+      GoRoute(
+        path: '/onboarding',
+        pageBuilder: (context, state) => CustomTransitionPage(
+          key: state.pageKey,
+          transitionDuration: const Duration(milliseconds: 240),
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            return FadeTransition(opacity: animation, child: child);
+          },
+          child: const OnboardingScreen(),
+        ),
+      ),
+      StatefulShellRoute.indexedStack(
       builder: (context, state, navigationShell) {
         return _AppShell(navigationShell: navigationShell);
       },
@@ -20,7 +33,28 @@ final appRouter = GoRouter(
           routes: [
             GoRoute(
               path: '/home',
-              builder: (context, state) => const HomeScreen(),
+              pageBuilder: (context, state) => CustomTransitionPage(
+                key: state.pageKey,
+                transitionDuration: const Duration(milliseconds: 280),
+                transitionsBuilder:
+                    (context, animation, secondaryAnimation, child) {
+                  final curved = CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutCubic,
+                  );
+                  return FadeTransition(
+                    opacity: curved,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.04),
+                        end: Offset.zero,
+                      ).animate(curved),
+                      child: child,
+                    ),
+                  );
+                },
+                child: const HomeScreen(),
+              ),
             ),
           ],
         ),
@@ -51,7 +85,8 @@ final appRouter = GoRouter(
       ],
     ),
   ],
-);
+  );
+}
 
 class _AppShell extends StatelessWidget {
   final StatefulNavigationShell navigationShell;

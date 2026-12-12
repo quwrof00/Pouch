@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:expensesapp/app/theme/app_colors.dart';
 import 'package:expensesapp/core/database/app_database.dart';
 import 'package:expensesapp/features/transactions/data/android_notification_access_service.dart';
 import 'package:expensesapp/features/transactions/data/transaction_ingestion_service.dart';
@@ -30,6 +31,18 @@ final transactionsStreamProvider =
 
 final categoriesStreamProvider = StreamProvider<List<ExpenseCategory>>((ref) {
   return ref.watch(transactionRepositoryProvider).watchCategories();
+});
+
+final monthlyBudgetStreamProvider = StreamProvider<int?>((ref) {
+  return ref.watch(transactionRepositoryProvider).watchMonthlyBudgetPaise();
+});
+
+final onboardingCompletedStreamProvider = StreamProvider<bool>((ref) {
+  return ref.watch(transactionRepositoryProvider).watchOnboardingCompleted();
+});
+
+final userNameStreamProvider = StreamProvider<String?>((ref) {
+  return ref.watch(transactionRepositoryProvider).watchUserName();
 });
 
 final notificationAccessServiceProvider =
@@ -103,6 +116,73 @@ final notificationEventListenerProvider = Provider<void>((ref) {
     if (amountPaise == null || merchant == null || timestampMillis == null) {
       return;
     }
+    final categoryId = event['categoryId'] as String?;
+    final note = event['note'] as String?;
+    final refId = event['referenceId'] as String?;
+    final isShared = (event['isShared'] as bool?) ?? false;
+    final totalAmountPaise =
+        (event['totalAmountPaise'] as num?)?.toInt() ?? amountPaise;
+    final personalSharePaise =
+        (event['personalSharePaise'] as num?)?.toInt() ?? amountPaise;
+    final pendingReimbursementPaise =
+        (event['pendingReimbursementPaise'] as num?)?.toInt() ?? 0;
+
+    if (categoryId != null && refId != null) {
+      final repo = ref.read(transactionRepositoryProvider);
+      final existing = (ref.read(transactionsStreamProvider).value ?? [])
+          .where((t) => t.referenceId == refId)
+          .firstOrNull;
+      if (existing != null) {
+        unawaited(
+          repo.upsertTransaction(
+            existing.copyWith(
+              merchant: merchant,
+              categoryId: categoryId,
+              note: note ?? existing.note,
+              isShared: isShared,
+              amountPaise: personalSharePaise,
+              totalAmountPaise: totalAmountPaise,
+              personalSharePaise: personalSharePaise,
+              pendingReimbursementPaise: pendingReimbursementPaise,
+              status: TransactionStatus.categorized,
+              categorizationStatus: CategorizationStatus.categorized,
+              updatedAt: DateTime.now(),
+            ),
+          ),
+        );
+        return;
+      }
+      final now = DateTime.now();
+      unawaited(
+        repo.upsertTransaction(
+          TransactionRecord(
+            id: '${refId}_${now.millisecondsSinceEpoch}',
+            amountPaise: personalSharePaise,
+            currency: (event['currency'] as String?) ?? 'INR',
+            merchant: merchant,
+            categoryId: categoryId,
+            note: note,
+            direction: directionStr == 'credit'
+                ? TransactionDirection.credit
+                : TransactionDirection.debit,
+            timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
+            sourceApp: (event['sourceApp'] as String?) ?? 'Bank SMS',
+            referenceId: refId,
+            detectionSource: DetectionSource.notification,
+            status: TransactionStatus.categorized,
+            categorizationStatus: CategorizationStatus.categorized,
+            isShared: isShared,
+            totalAmountPaise: totalAmountPaise,
+            personalSharePaise: personalSharePaise,
+            pendingReimbursementPaise: pendingReimbursementPaise,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        ),
+      );
+      return;
+    }
+
     final payload = NormalizedTransaction(
       amountPaise: amountPaise,
       currency: (event['currency'] as String?) ?? 'INR',
@@ -112,7 +192,7 @@ final notificationEventListenerProvider = Provider<void>((ref) {
           : TransactionDirection.debit,
       timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
       sourceApp: (event['sourceApp'] as String?) ?? 'Google Pay',
-      referenceId: event['referenceId'] as String?,
+      referenceId: refId,
       detectionSource: DetectionSource.notification,
     );
     unawaited(ingestion.ingest(payload));
@@ -125,7 +205,127 @@ final themeModeProvider =
 
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
-  ThemeMode build() => ThemeMode.dark;
+  ThemeMode build() {
+    unawaited(_load());
+    return ThemeMode.dark;
+  }
 
-  void setThemeMode(ThemeMode mode) => state = mode;
+  Future<void> _load() async {
+    final saved =
+        await ref.read(transactionRepositoryProvider).getSetting('theme_mode');
+    if (saved == null) return;
+    final parsed = ThemeMode.values.where((m) => m.name == saved).firstOrNull;
+    if (parsed != null) state = parsed;
+  }
+
+  void setThemeMode(ThemeMode mode) {
+    state = mode;
+    unawaited(
+      ref
+          .read(transactionRepositoryProvider)
+          .setSetting('theme_mode', mode.name),
+    );
+  }
+}
+
+final themePresetProvider =
+    NotifierProvider<ThemePresetNotifier, AppThemePreset>(
+  ThemePresetNotifier.new,
+);
+
+class ThemePresetNotifier extends Notifier<AppThemePreset> {
+  @override
+  AppThemePreset build() {
+    unawaited(_load());
+    return AppThemePreset.obsidianIndigo;
+  }
+
+  Future<void> _load() async {
+    final saved = await ref
+        .read(transactionRepositoryProvider)
+        .getSetting('theme_preset');
+    if (saved == null) return;
+    final parsed =
+        AppThemePreset.values.where((p) => p.name == saved).firstOrNull;
+    if (parsed != null) state = parsed;
+  }
+
+  void setPreset(AppThemePreset preset) {
+    state = preset;
+    unawaited(
+      ref
+          .read(transactionRepositoryProvider)
+          .setSetting('theme_preset', preset.name),
+    );
+  }
+}
+
+class DailyReminderState {
+  final bool enabled;
+  final TimeOfDay time;
+
+  const DailyReminderState({required this.enabled, required this.time});
+}
+
+final dailyReminderProvider =
+    NotifierProvider<DailyReminderNotifier, DailyReminderState>(
+  DailyReminderNotifier.new,
+);
+
+class DailyReminderNotifier extends Notifier<DailyReminderState> {
+  @override
+  DailyReminderState build() {
+    unawaited(_load());
+    return const DailyReminderState(
+      enabled: true,
+      time: TimeOfDay(hour: 22, minute: 0),
+    );
+  }
+
+  Future<void> _load() async {
+    final repo = ref.read(transactionRepositoryProvider);
+    final enabledStr = await repo.getSetting('daily_reminder_enabled');
+    final timeStr = await repo.getSetting('daily_reminder_time');
+    final enabled = enabledStr == null ? true : enabledStr == 'true';
+    var time = const TimeOfDay(hour: 22, minute: 0);
+    if (timeStr != null && timeStr.contains(':')) {
+      final parts = timeStr.split(':');
+      final h = int.tryParse(parts[0]);
+      final m = int.tryParse(parts[1]);
+      if (h != null && m != null) {
+        time = TimeOfDay(hour: h, minute: m);
+      }
+    }
+    state = DailyReminderState(enabled: enabled, time: time);
+    await _syncPlatform(state);
+  }
+
+  Future<void> update({bool? enabled, TimeOfDay? time}) async {
+    final next = DailyReminderState(
+      enabled: enabled ?? state.enabled,
+      time: time ?? state.time,
+    );
+    state = next;
+    final repo = ref.read(transactionRepositoryProvider);
+    await repo.setSetting('daily_reminder_enabled', next.enabled.toString());
+    await repo.setSetting(
+      'daily_reminder_time',
+      '${next.time.hour}:${next.time.minute}',
+    );
+    await _syncPlatform(next);
+  }
+
+  Future<void> _syncPlatform(DailyReminderState s) async {
+    if (!Platform.isAndroid) return;
+    try {
+      if (s.enabled) {
+        await _notificationAccessChannel.invokeMethod('scheduleDailyReminder', {
+          'hour': s.time.hour,
+          'minute': s.time.minute,
+        });
+      } else {
+        await _notificationAccessChannel.invokeMethod('cancelDailyReminder');
+      }
+    } catch (_) {}
+  }
 }

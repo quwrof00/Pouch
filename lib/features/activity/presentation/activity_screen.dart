@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:expensesapp/app/theme/app_colors.dart';
 import 'package:expensesapp/core/constants/app_spacing.dart';
+import 'package:expensesapp/core/utils/currency_formatter.dart';
 import 'package:expensesapp/core/utils/date_formatter.dart';
 import 'package:expensesapp/features/transactions/application/transaction_providers.dart';
 import 'package:expensesapp/features/transactions/domain/category_model.dart';
@@ -21,7 +23,7 @@ class ActivityScreen extends ConsumerStatefulWidget {
 class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   String _searchQuery = '';
   ActivityTypeFilter _typeFilter = ActivityTypeFilter.all;
-  String? _selectedCategoryId;
+  final Set<String> _selectedCategoryIds = {};
   bool _onlyUncategorized = false;
   DateTimeRange? _dateRange;
 
@@ -38,6 +40,194 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     }
   }
 
+  Future<void> _deleteWithUndo(TransactionRecord tx) async {
+    final repo = ref.read(transactionRepositoryProvider);
+    await repo.deleteTransaction(tx.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Deleted ${tx.merchant}'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => repo.upsertTransaction(tx),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showQuickActions(TransactionRecord tx) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Edit transaction'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                TransactionFormSheet.show(context, existing: tx);
+              },
+            ),
+            if (tx.isShared && tx.pendingReimbursementPaise > 0)
+              ListTile(
+                leading: const Icon(
+                  Icons.check_circle_outline_rounded,
+                  color: AppColors.income,
+                ),
+                title: const Text('Mark as reimbursed'),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await ref.read(transactionRepositoryProvider).upsertTransaction(
+                        tx.copyWith(
+                          pendingReimbursementPaise: 0,
+                          updatedAt: DateTime.now(),
+                        ),
+                      );
+                },
+              ),
+            ListTile(
+              leading: const Icon(
+                Icons.delete_outline_rounded,
+                color: AppColors.expense,
+              ),
+              title: const Text(
+                'Delete',
+                style: TextStyle(color: AppColors.expense),
+              ),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                await ref
+                    .read(transactionRepositoryProvider)
+                    .deleteTransaction(tx.id);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickCategories(List<ExpenseCategory> categories) async {
+    final temp = Set<String>.from(_selectedCategoryIds);
+    final applied = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Filter Categories'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final cat in categories)
+                  CheckboxListTile(
+                    value: temp.contains(cat.id),
+                    title: Text(cat.name),
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    secondary: categories.length > 1
+                        ? IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                            onPressed: () async {
+                              await ref
+                                  .read(transactionRepositoryProvider)
+                                  .deleteCategory(cat.id);
+                              temp.remove(cat.id);
+                              _selectedCategoryIds.remove(cat.id);
+                              if (ctx.mounted) Navigator.of(ctx).pop(false);
+                            },
+                          )
+                        : null,
+                    onChanged: (checked) {
+                      setDialogState(() {
+                        if (checked == true) {
+                          temp.add(cat.id);
+                        } else {
+                          temp.remove(cat.id);
+                        }
+                      });
+                    },
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: () => _addCustomCategory(ctx),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('New'),
+            ),
+            TextButton(
+              onPressed: () {
+                setDialogState(() => temp.clear());
+              },
+              child: const Text('Clear'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Apply'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (applied == true) {
+      setState(() {
+        _selectedCategoryIds
+          ..clear()
+          ..addAll(temp);
+      });
+    }
+  }
+
+  Future<void> _addCustomCategory(BuildContext parentCtx) async {
+    final controller = TextEditingController();
+    final added = await showDialog<bool>(
+      context: parentCtx,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New Category'),
+        content: TextField(
+          controller: controller,
+          textCapitalization: TextCapitalization.words,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Category name',
+            hintText: 'e.g. Gym, Gifts',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    if (added == true && controller.text.trim().isNotEmpty) {
+      final ok = await ref
+          .read(transactionRepositoryProvider)
+          .addCategory(controller.text);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Category already exists or max limit (15) reached.'),
+          ),
+        );
+      }
+      if (parentCtx.mounted) Navigator.of(parentCtx).pop(false);
+    }
+  }
+
   List<TransactionRecord> _applyFilters(List<TransactionRecord> input) {
     return input.where((tx) {
       if (_typeFilter == ActivityTypeFilter.expenses &&
@@ -51,7 +241,8 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
       if (_onlyUncategorized && !tx.needsCategorization) {
         return false;
       }
-      if (_selectedCategoryId != null && tx.categoryId != _selectedCategoryId) {
+      if (_selectedCategoryIds.isNotEmpty &&
+          !_selectedCategoryIds.contains(tx.categoryId)) {
         return false;
       }
       if (_dateRange != null) {
@@ -101,13 +292,13 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
             tooltip: 'Filter by date range',
           ),
           if (_dateRange != null ||
-              _selectedCategoryId != null ||
+              _selectedCategoryIds.isNotEmpty ||
               _onlyUncategorized)
             IconButton(
               onPressed: () {
                 setState(() {
                   _dateRange = null;
-                  _selectedCategoryId = null;
+                  _selectedCategoryIds.clear();
                   _onlyUncategorized = false;
                 });
               },
@@ -143,18 +334,24 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: SegmentedButton<ActivityTypeFilter>(
+                    showSelectedIcon: false,
+                    style: SegmentedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
                     segments: const [
                       ButtonSegment(
                         value: ActivityTypeFilter.all,
-                        label: Text('All'),
+                        label: Text('All', maxLines: 1, softWrap: false),
                       ),
                       ButtonSegment(
                         value: ActivityTypeFilter.expenses,
-                        label: Text('Expenses'),
+                        label: Text('Expenses', maxLines: 1, softWrap: false),
                       ),
                       ButtonSegment(
                         value: ActivityTypeFilter.income,
-                        label: Text('Income'),
+                        label: Text('Income', maxLines: 1, softWrap: false),
                       ),
                     ],
                     selected: {_typeFilter},
@@ -164,36 +361,53 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.sm),
-                SizedBox(
-                  height: 36,
-                  child: categoriesAsync.when(
-                    data: (categories) => ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        FilterChip(
-                          label: const Text('Uncategorized'),
-                          selected: _onlyUncategorized,
-                          onSelected: (val) =>
-                              setState(() => _onlyUncategorized = val),
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        for (final cat in categories) ...[
-                          FilterChip(
-                            label: Text(cat.name),
-                            selected: _selectedCategoryId == cat.id,
-                            onSelected: (val) {
-                              setState(() {
-                                _selectedCategoryId = val ? cat.id : null;
-                              });
-                            },
-                          ),
-                          const SizedBox(width: AppSpacing.sm),
-                        ],
-                      ],
+                Row(
+                  children: [
+                    FilterChip(
+                      label: const Text('Uncategorized'),
+                      selected: _onlyUncategorized,
+                      onSelected: (val) =>
+                          setState(() => _onlyUncategorized = val),
                     ),
-                    loading: () => const SizedBox.shrink(),
-                    error: (_, _) => const SizedBox.shrink(),
-                  ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: categoriesAsync.when(
+                        data: (categories) {
+                          final label = _selectedCategoryIds.isEmpty
+                              ? 'All categories'
+                              : _selectedCategoryIds.length == 1
+                                  ? (categories
+                                          .where((c) =>
+                                              c.id ==
+                                              _selectedCategoryIds.first)
+                                          .firstOrNull
+                                          ?.name ??
+                                      '1 category')
+                                  : '${_selectedCategoryIds.length} categories';
+                          return InkWell(
+                            onTap: () => _pickCategories(categories),
+                            borderRadius: BorderRadius.circular(12),
+                            child: InputDecorator(
+                              decoration: const InputDecoration(
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                suffixIcon: Icon(Icons.arrow_drop_down_rounded),
+                              ),
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          );
+                        },
+                        loading: () => const SizedBox.shrink(),
+                        error: (_, _) => const SizedBox.shrink(),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -246,6 +460,11 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                   itemBuilder: (context, index) {
                     final day = days[index];
                     final dayTxs = grouped[day]!;
+                    final daySpentPaise = dayTxs
+                        .where((t) =>
+                            t.direction == TransactionDirection.debit &&
+                            t.status != TransactionStatus.ignored)
+                        .fold<int>(0, (sum, t) => sum + t.effectivePersonalPaise);
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -253,9 +472,18 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                           padding: const EdgeInsets.symmetric(
                             vertical: AppSpacing.sm,
                           ),
-                          child: Text(
-                            DateFormatter.dayHeader(day),
-                            style: Theme.of(context).textTheme.labelSmall,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                DateFormatter.dayHeader(day),
+                                style: Theme.of(context).textTheme.labelSmall,
+                              ),
+                              Text(
+                                CurrencyFormatter.formatPaise(daySpentPaise),
+                                style: Theme.of(context).textTheme.labelSmall,
+                              ),
+                            ],
                           ),
                         ),
                         Card(
@@ -265,13 +493,28 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                                 TransactionTile(
                                   transaction: dayTxs[i],
                                   category: categoryMap[dayTxs[i].categoryId],
+                                  dailyLimitPaise: () {
+                                    final b = ref.watch(monthlyBudgetStreamProvider).value;
+                                    if (b == null || b <= 0) return null;
+                                    final now = DateTime.now();
+                                    final days = DateTime(now.year, now.month + 1, 0).day;
+                                    return (b / days).round();
+                                  }(),
                                   onTap: () => TransactionFormSheet.show(
                                     context,
                                     existing: dayTxs[i],
                                   ),
+                                  onLongPress: () => _showQuickActions(
+                                    dayTxs[i],
+                                  ),
+                                  onDelete: () => _deleteWithUndo(dayTxs[i]),
                                 ),
                                 if (i < dayTxs.length - 1)
-                                  const Divider(height: 1),
+                                  Divider(
+                                    height: 1,
+                                    thickness: 1,
+                                    color: context.appColors.border,
+                                  ),
                               ],
                             ],
                           ),
