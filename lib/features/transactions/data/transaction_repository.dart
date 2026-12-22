@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:expensesapp/core/database/app_database.dart';
 import 'package:expensesapp/features/transactions/domain/category_model.dart';
+import 'package:expensesapp/features/transactions/domain/transaction_enums.dart';
 import 'package:expensesapp/features/transactions/domain/transaction_model.dart';
 
 class TransactionRepository {
@@ -83,9 +84,35 @@ class TransactionRepository {
     await (_db.delete(_db.transactions)..where((t) => t.id.equals(id))).go();
   }
 
+  Future<TransactionRecord?> getByReferenceId(String referenceId) async {
+    final query = _db.select(_db.transactions)
+      ..where((t) => t.referenceId.equals(referenceId))
+      ..limit(1);
+    final row = await query.getSingleOrNull();
+    return row == null ? null : _mapTransaction(row);
+  }
+
   Future<bool> existsByReferenceId(String referenceId) async {
     final query = _db.select(_db.transactions)
       ..where((t) => t.referenceId.equals(referenceId))
+      ..limit(1);
+    final result = await query.get();
+    return result.isNotEmpty;
+  }
+
+  Future<bool> existsRecentSameAmount({
+    required int amountPaise,
+    required TransactionDirection direction,
+    required DateTime timestamp,
+  }) async {
+    final windowStart = timestamp.subtract(const Duration(minutes: 2));
+    final windowEnd = timestamp.add(const Duration(minutes: 2));
+    final query = _db.select(_db.transactions)
+      ..where((t) =>
+          t.totalAmountPaise.equals(amountPaise) &
+          t.direction.equalsValue(direction) &
+          t.timestamp.isBiggerOrEqualValue(windowStart) &
+          t.timestamp.isSmallerOrEqualValue(windowEnd))
       ..limit(1);
     final result = await query.get();
     return result.isNotEmpty;

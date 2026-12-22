@@ -99,42 +99,42 @@ final notificationEventListenerProvider = Provider<void>((ref) {
     }).catchError((_) {}),
   );
 
+  var eventQueue = Future<void>.value();
+
   final sub = _transactionEventChannel.receiveBroadcastStream().listen((event) {
-    if (event is! Map) return;
-    final openRefId = event['openReferenceId'] as String?;
-    if (openRefId != null && openRefId.isNotEmpty) {
-      ref
-          .read(pendingOpenReferenceIdProvider.notifier)
-          .setReferenceId(openRefId);
-      return;
-    }
+    eventQueue = eventQueue.then((_) async {
+      if (event is! Map) return;
+      final openRefId = event['openReferenceId'] as String?;
+      if (openRefId != null && openRefId.isNotEmpty) {
+        ref
+            .read(pendingOpenReferenceIdProvider.notifier)
+            .setReferenceId(openRefId);
+        return;
+      }
 
-    final amountPaise = (event['amountPaise'] as num?)?.toInt();
-    final merchant = event['merchant'] as String?;
-    final directionStr = event['direction'] as String?;
-    final timestampMillis = (event['timestampMillis'] as num?)?.toInt();
-    if (amountPaise == null || merchant == null || timestampMillis == null) {
-      return;
-    }
-    final categoryId = event['categoryId'] as String?;
-    final note = event['note'] as String?;
-    final refId = event['referenceId'] as String?;
-    final isShared = (event['isShared'] as bool?) ?? false;
-    final totalAmountPaise =
-        (event['totalAmountPaise'] as num?)?.toInt() ?? amountPaise;
-    final personalSharePaise =
-        (event['personalSharePaise'] as num?)?.toInt() ?? amountPaise;
-    final pendingReimbursementPaise =
-        (event['pendingReimbursementPaise'] as num?)?.toInt() ?? 0;
+      final amountPaise = (event['amountPaise'] as num?)?.toInt();
+      final merchant = event['merchant'] as String?;
+      final directionStr = event['direction'] as String?;
+      final timestampMillis = (event['timestampMillis'] as num?)?.toInt();
+      if (amountPaise == null || merchant == null || timestampMillis == null) {
+        return;
+      }
+      final categoryId = event['categoryId'] as String?;
+      final note = event['note'] as String?;
+      final refId = event['referenceId'] as String?;
+      final isShared = (event['isShared'] as bool?) ?? false;
+      final totalAmountPaise =
+          (event['totalAmountPaise'] as num?)?.toInt() ?? amountPaise;
+      final personalSharePaise =
+          (event['personalSharePaise'] as num?)?.toInt() ?? amountPaise;
+      final pendingReimbursementPaise =
+          (event['pendingReimbursementPaise'] as num?)?.toInt() ?? 0;
 
-    if (categoryId != null && refId != null) {
-      final repo = ref.read(transactionRepositoryProvider);
-      final existing = (ref.read(transactionsStreamProvider).value ?? [])
-          .where((t) => t.referenceId == refId)
-          .firstOrNull;
-      if (existing != null) {
-        unawaited(
-          repo.upsertTransaction(
+      if (categoryId != null && refId != null) {
+        final repo = ref.read(transactionRepositoryProvider);
+        final existing = await repo.getByReferenceId(refId);
+        if (existing != null) {
+          await repo.upsertTransaction(
             existing.copyWith(
               merchant: merchant,
               categoryId: categoryId,
@@ -148,13 +148,11 @@ final notificationEventListenerProvider = Provider<void>((ref) {
               categorizationStatus: CategorizationStatus.categorized,
               updatedAt: DateTime.now(),
             ),
-          ),
-        );
-        return;
-      }
-      final now = DateTime.now();
-      unawaited(
-        repo.upsertTransaction(
+          );
+          return;
+        }
+        final now = DateTime.now();
+        await repo.upsertTransaction(
           TransactionRecord(
             id: '${refId}_${now.millisecondsSinceEpoch}',
             amountPaise: personalSharePaise,
@@ -178,24 +176,24 @@ final notificationEventListenerProvider = Provider<void>((ref) {
             createdAt: now,
             updatedAt: now,
           ),
-        ),
-      );
-      return;
-    }
+        );
+        return;
+      }
 
-    final payload = NormalizedTransaction(
-      amountPaise: amountPaise,
-      currency: (event['currency'] as String?) ?? 'INR',
-      merchant: merchant,
-      direction: directionStr == 'credit'
-          ? TransactionDirection.credit
-          : TransactionDirection.debit,
-      timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
-      sourceApp: (event['sourceApp'] as String?) ?? 'Google Pay',
-      referenceId: refId,
-      detectionSource: DetectionSource.notification,
-    );
-    unawaited(ingestion.ingest(payload));
+      final payload = NormalizedTransaction(
+        amountPaise: amountPaise,
+        currency: (event['currency'] as String?) ?? 'INR',
+        merchant: merchant,
+        direction: directionStr == 'credit'
+            ? TransactionDirection.credit
+            : TransactionDirection.debit,
+        timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
+        sourceApp: (event['sourceApp'] as String?) ?? 'Google Pay',
+        referenceId: refId,
+        detectionSource: DetectionSource.notification,
+      );
+      await ingestion.ingest(payload);
+    }).catchError((_) {});
   });
   ref.onDispose(sub.cancel);
 });
