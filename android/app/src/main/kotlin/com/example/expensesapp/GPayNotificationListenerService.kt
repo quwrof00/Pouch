@@ -51,6 +51,12 @@ class GPayNotificationListenerService : NotificationListenerService() {
             "com.oplus.mms",
             "com.samsung.android.messaging"
         )
+        private val VERIFIED_BANK_SENDERS = setOf(
+            "HDFCBK", "SBIUPI", "SBIPSG", "SBICRD", "ICICIB", "AXISBK",
+            "KOTAKB", "YESBNK", "INDUSB", "IDFCFB", "FEDBNK", "PNBSMS",
+            "BOIIND", "CANBNK", "UNIONB", "PAYTMB", "AIRBNK"
+        )
+        private val REF_NUMBER_REGEX = Regex("""\b(?:Ref|UTR|UPI\s*Ref)[:\s#]*([A-Za-z0-9]{8,22})""", RegexOption.IGNORE_CASE)
         private val AMOUNT_REGEX = Regex("""(?:₹|Rs\.?\s*|INR\s*)([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
         private val LINE_TO_REGEX = Regex("""(?m)^\s*To\s+([A-Za-z0-9\s&._-]{2,40}?)\s*$""", RegexOption.IGNORE_CASE)
         private val PAID_TO_REGEX = Regex("""(?:Paid|Sent|debited.*?to|at)\s+(?:₹|Rs\.?\s*|INR\s*)?[0-9,]*\.?[0-9]*\s*(?:to|at|towards)?\s*([A-Za-z0-9\s&._-]{2,40}?)(?:\s+on|\s+via|\s+Ref|\.|$)""", RegexOption.IGNORE_CASE)
@@ -75,16 +81,33 @@ class GPayNotificationListenerService : NotificationListenerService() {
         if (combined.isEmpty()) return
 
         if (isSms) {
-            val hasAction = combined.contains("debited", ignoreCase = true) ||
-                combined.contains("credited", ignoreCase = true) ||
-                combined.contains("spent", ignoreCase = true) ||
-                combined.contains("sent ", ignoreCase = true)
+            val senderUpper = title.uppercase()
+            val isVerifiedBank = VERIFIED_BANK_SENDERS.any { senderUpper.contains(it) }
+            if (!isVerifiedBank) return
+
+            val lower = combined.lowercase()
+            // Reject OTPs, promos, loans, failed/declined, and payment requests
+            val blockedTerms = listOf(
+                "otp", "verification", "one time password",
+                "pre-approved", "loan", "offer", "cashback",
+                "voucher", "apply now", "reward", "win ",
+                "failed", "declined", "unsuccessful",
+                "requested", "collect request", "has requested",
+                "statement", "minimum due", "bill due"
+            )
+            if (blockedTerms.any { lower.contains(it) }) return
+
+            val hasStrictAction = Regex(
+                """\b(?:debited|credited|spent)\b|(?:sent|paid)\s+(?:₹|rs\.?\s*|inr\s*)[0-9]""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(combined)
             val hasBankContext = combined.contains("A/C", ignoreCase = true) ||
                 combined.contains("Acct", ignoreCase = true) ||
-                combined.contains("Bank", ignoreCase = true) ||
+                combined.contains("Card", ignoreCase = true) ||
                 combined.contains("Ref ", ignoreCase = true) ||
+                combined.contains("UTR", ignoreCase = true) ||
                 combined.contains("UPI", ignoreCase = true)
-            if (!hasAction || !hasBankContext) return
+            if (!hasStrictAction || !hasBankContext) return
         }
 
         val amountMatch = AMOUNT_REGEX.find(combined) ?: return
@@ -100,6 +123,9 @@ class GPayNotificationListenerService : NotificationListenerService() {
 
         val merchant = extractMerchant(title, text, isCredit)
 
+        val bankRef = REF_NUMBER_REGEX.find(combined)?.groupValues?.getOrNull(1)
+        val referenceId = if (bankRef != null) "bank_ref_$bankRef" else "${sbn.key}_${sbn.postTime}"
+
         val payload = mapOf<String, Any?>(
             "amountPaise" to amountPaise,
             "currency" to "INR",
@@ -107,7 +133,7 @@ class GPayNotificationListenerService : NotificationListenerService() {
             "direction" to if (isCredit) "credit" else "debit",
             "timestampMillis" to sbn.postTime,
             "sourceApp" to if (isGpay) "Google Pay" else "Bank SMS",
-            "referenceId" to "${sbn.key}_${sbn.postTime}"
+            "referenceId" to referenceId
         )
 
         NotificationEventBridge.emit(payload)
@@ -115,7 +141,7 @@ class GPayNotificationListenerService : NotificationListenerService() {
             merchant = merchant,
             amountPaise = amountPaise,
             notificationId = sbn.postTime.toInt(),
-            referenceId = "${sbn.key}_${sbn.postTime}",
+            referenceId = referenceId,
         )
     }
 
